@@ -4,6 +4,7 @@
 * make a global verification of validity of conditions used
 * generate global propagated expression calls
 * compute and insert gene expression ranks in database
+* compute and insert the counts of raw data displayed by the web application (table `rawDataCount`, step `generated_files/post_processing/insertRawDataCount`). This step must be run again each time raw data are inserted or deleted
 
 ## Details
 

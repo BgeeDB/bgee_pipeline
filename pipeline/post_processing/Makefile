@@ -124,6 +124,17 @@ $(OUTPUT_DIR)insertGlobalCond: $(OUTPUT_DIR)checkExpressionPvalues $(OUTPUT_DIR)
 	@$(MYSQL) -e "UPDATE globalCond g SET condObservedStrain = 1 WHERE g.condObservedStrain = 0 AND (g.strain IN (SELECT DISTINCT c.strain FROM cond c) OR g.strain = 'wild-type' AND EXISTS (SELECT 1 FROM cond c2 WHERE c2.strain IN ('mix of breed', 'not annotated', 'NA', 'multiple breeds', '(Missing)', 'confidential_restricted_data', 'wild-type', 'mixed-breed')));" >> $@.tmp 2>> $@.warn
 	@$(MV) $@.tmp $@
 
+# Fills the table rawDataCount with the numbers of experiments, libraries, assays and processed expression values
+# of each data type, per species and over all species. The web application reads these counts, and fails if they are missing.
+# To run once all RNA-Seq and in situ data are inserted, and AGAIN each time raw data are inserted or deleted
+# (e.g., with delete_geneResult_per_experiment.pl): remove the output file of this rule first, otherwise make
+# considers that there is nothing to do. The table must then be copied along with the data to the other servers.
+# This rule is part of the default target. It has no prerequisite because it only reads the raw data, that the other
+# rules neither insert nor delete: it can thus also be run again alone, without triggering the other rules.
+$(OUTPUT_DIR)insertRawDataCount:
+	@perl insert_raw_data_count.pl -bgee=$(BGEECMD) -numberThreads=10 > $@.tmp 2> $@.warn
+	@$(MV) $@.tmp $@
+
 # Since Bgee 15.0, to allow computations of global expression calls from different nodes, we first insert the global conditions,
 # then we insert the global calls (previously it was all done in a same step)
 # If you want to tune the number of parallel threads, add:
@@ -356,9 +367,10 @@ $(OUTPUT_DIR)norm_ranks: $(OUTPUT_DIR)verificationRanksGlobal
 	@$(MV) $@.tmp $@
 
 
-$(VERIFICATIONFILE): $(OUTPUT_DIR)conditions_not_existing $(OUTPUT_DIR)globalExpression $(OUTPUT_DIR)ranksAffy $(OUTPUT_DIR)ranksRnaSeq $(OUTPUT_DIR)ranksEST $(OUTPUT_DIR)ranksInSitu $(OUTPUT_DIR)norm_ranks
-	@cat $(OUTPUT_DIR)norm_ranks >> $@.tmp
+# insertGlobalCond triggers all the rules inserting the expression data
+$(VERIFICATIONFILE): $(OUTPUT_DIR)conditions_not_existing $(OUTPUT_DIR)insertGlobalCond $(OUTPUT_DIR)insertRawDataCount
+	@cat $(OUTPUT_DIR)checkExpressionPvalues $(OUTPUT_DIR)insertRawDataCount > $@.tmp
 	@$(MV) $@.tmp $@
 
 clean:
-	-@$(RM) -R $(VERIFICATIONFILE) $(OUTPUT_DIR)conditions_not_existing $(OUTPUT_DIR)globalExpression $(OUTPUT_DIR)ranksAffy $(OUTPUT_DIR)ranksRnaSeq $(OUTPUT_DIR)ranksEST $(OUTPUT_DIR)ranksInSitu $(OUTPUT_DIR)norm_ranks
+	-@$(RM) -R $(VERIFICATIONFILE) $(OUTPUT_DIR)conditions_not_existing $(OUTPUT_DIR)globalExpression $(OUTPUT_DIR)ranksAffy $(OUTPUT_DIR)ranksRnaSeq $(OUTPUT_DIR)ranksEST $(OUTPUT_DIR)ranksInSitu $(OUTPUT_DIR)norm_ranks $(OUTPUT_DIR)insertRawDataCount

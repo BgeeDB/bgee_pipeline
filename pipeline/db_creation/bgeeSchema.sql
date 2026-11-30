@@ -929,6 +929,24 @@ create table rnaSeqPopulationCaptureSpeciesMaxRank (
 ) engine = innodb;
 
 -- ****************************************************
+-- RAW DATA COUNTS
+-- ****************************************************
+
+-- This table stores, for each data type, the counts of raw data of each species and of all species together.
+-- It contains one row per data type and species, even when there is no data (the counts are then 0),
+-- and one row per data type with a null speciesId for the counts over all species.
+create table rawDataCount (
+-- if speciesId is null, the counts are over all species.
+-- The experiment counts of the species must never be summed: an experiment can study several species.
+    speciesId mediumint unsigned COMMENT 'NCBI species taxon id, or null for the counts over all species',
+    dataType enum('in situ', 'rna-seq', 'single-cell RNA-Seq') not null COMMENT 'Data type',
+    experimentCount int unsigned not null COMMENT 'Number of distinct experiments',
+    libraryCount int unsigned COMMENT 'Number of distinct RNA-Seq libraries, null for in situ data',
+    assayCount int unsigned not null COMMENT 'Number of annotated samples for RNA-Seq data, number of distinct combinations of evidence and condition for in situ data',
+    callCount bigint unsigned not null COMMENT 'Number of processed expression values, including the values excluded from the generation of the calls: number of rows in rnaSeqLibraryAnnotatedSampleGeneResult for RNA-Seq data, in inSituSpot for in situ data'
+) engine = innodb;
+
+-- ****************************************************
 -- SUMMARY EXPRESSION CALLS
 -- ****************************************************
 

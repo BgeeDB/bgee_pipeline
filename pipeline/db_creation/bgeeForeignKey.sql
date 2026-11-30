@@ -317,6 +317,11 @@ add foreign key (rnaSeqPopulationCaptureId) references rnaSeqPopulationCapture(r
 add foreign key (speciesId) references species(speciesId) on delete cascade;
 /*!40000 ALTER TABLE `rnaSeqPopulationCaptureSpeciesMaxRank` ENABLE KEYS */;
 
+/*!40000 ALTER TABLE `rawDataCount` DISABLE KEYS */;
+alter table rawDataCount
+add foreign key (speciesId) references species(speciesId) on delete cascade;
+/*!40000 ALTER TABLE `rawDataCount` ENABLE KEYS */;
+
 /*!40000 ALTER TABLE `downloadFile` DISABLE KEYS */;
 alter table downloadFile
 add foreign key (speciesDataGroupId) references speciesDataGroup(speciesDataGroupId) on delete cascade;

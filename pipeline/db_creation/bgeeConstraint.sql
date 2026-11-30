@@ -372,6 +372,15 @@ add primary key (speciesId, rnaSeqPopulationCaptureId, rnaSeqTechnologyIsSingleC
 /*!40000 ALTER TABLE `rnaSeqPopulationCaptureSpeciesMaxRank` ENABLE KEYS */;
 
 -- *****************************************
+-- RAW DATA COUNTS
+-- *****************************************
+/*!40000 ALTER TABLE `rawDataCount` DISABLE KEYS */;
+alter table rawDataCount
+-- not a primary key because speciesId can be null
+add unique(dataType, speciesId);
+/*!40000 ALTER TABLE `rawDataCount` ENABLE KEYS */;
+
+-- *****************************************
 -- DOWNLOAD FILES
 -- *****************************************
 /*!40000 ALTER TABLE `speciesDataGroup` DISABLE KEYS */;
