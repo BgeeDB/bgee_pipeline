@@ -1,0 +1,4 @@
+# Where Qleverfile & Qleverfile-ui.yml are located
+QLEVER_HOME=/var/lib/QLever/
+OOM_SCORE="0"
+PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
