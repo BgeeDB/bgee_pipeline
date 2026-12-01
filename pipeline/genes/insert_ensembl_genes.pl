@@ -155,8 +155,8 @@ my %UnknownDataSources;
 
 ## Gene info (id, description)
 # Get individual gene info
-my $geneDB    = $dbh->prepare('INSERT INTO gene (geneId, geneName, geneDescription, geneBioTypeId, speciesId, ensemblGene, seqRegionName)
-                                  VALUES (?, ?, ?, (SELECT geneBioTypeId FROM geneBioType WHERE geneBioTypeName=?), ?, ?, ?)');
+my $geneDB    = $dbh->prepare('INSERT INTO gene (geneId, geneName, geneDescription, geneBioTypeId, speciesId, ensemblGene, seqRegionName, geneLength)
+                                  VALUES (?, ?, ?, (SELECT geneBioTypeId FROM geneBioType WHERE geneBioTypeName=?), ?, ?, ?, ?)');
 my $synonymDB = $dbh->prepare('INSERT INTO geneNameSynonym (bgeeGeneId, geneNameSynonym)
                                   VALUES (?, ?)');
 my $xrefDB    = $dbh->prepare('INSERT INTO geneXRef (bgeeGeneId, XRefId, XRefName, dataSourceId)
@@ -173,6 +173,7 @@ for my $gene (sort {$a->{'id'} cmp $b->{'id'}} (@genes)) { #Sort to always get t
     my $description     = $gene->{'description'}      || '';
     my $biotype         = $gene->{'biotype'}          || die "Invalid BioType for $stable_id\n";
     my $seq_region_name = $gene->{'seq_region_name'}  || '';
+    my $gene_length     = Utils::median_isoform_length($gene);
 
     ## Cleaning
     # Remove useless whitespace(s)
@@ -186,12 +187,12 @@ for my $gene (sort {$a->{'id'} cmp $b->{'id'}} (@genes)) { #Sort to always get t
     my $bgeeGeneId;
     if ( ! $debug ){
         #NOTE ensemblGene = 1 for Ensembl & EnsemblMetazoa
-        $geneDB->execute($stable_id, $external_name, $description, $biotype, $speciesBgee, 1, $seq_region_name)  or die $geneDB->errstr;
+        $geneDB->execute($stable_id, $external_name, $description, $biotype, $speciesBgee, 1, $seq_region_name, $gene_length)  or die $geneDB->errstr;
         $bgeeGeneId = $dbh->{'mysql_insertid'};
         die "Cannot get bgeeGeneId [$bgeeGeneId]\n"  if ( $bgeeGeneId !~ /^\d+$/ );
     }
     else {
-        print "\n[$stable_id] [$external_name] [$description]   [$biotype] [$speciesBgee] [$seq_region_name]\n";
+        print "\n[$stable_id] [$external_name] [$description]   [$biotype] [$speciesBgee] [$seq_region_name] [", $gene_length // 'undef', "]\n";
     }
 
     ## Get gene synonyms, if any

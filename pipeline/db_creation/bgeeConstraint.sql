@@ -248,7 +248,9 @@ add primary key(incorrectExpressionId, remappedExpressionId);
 /*!40000 ALTER TABLE `globalCond` DISABLE KEYS */;
 alter table globalCond
 modify globalConditionId mediumint unsigned not null auto_increment primary key,
--- not a primary key as for table cond, because some field can be null
+-- The fields of this key are never null (a condition parameter that is not used is set
+-- to its root), so this key does prevent duplicated conditions: a unique key does not
+-- when one of its fields is null.
 add unique(anatEntityId, cellTypeId, stageId, speciesId, sex, strain);
 /*!40000 ALTER TABLE `globalCond` ENABLE KEYS */;
 
@@ -359,15 +361,24 @@ alter table rnaSeqPopulationCapture
 add primary key (rnaSeqPopulationCaptureId);
 /*!40000 ALTER TABLE `rnaSeqPopulationCapture` ENABLE KEYS */;
 
-/*!40000 ALTER TABLE `rnaSeqPopulationCaptureToBiotypeExcludedAbsentCalls` DISABLE KEYS */;
-alter table rnaSeqPopulationCaptureToBiotypeExcludedAbsentCalls
+/*!40000 ALTER TABLE `rnaSeqPopulationCaptureToBiotype` DISABLE KEYS */;
+alter table rnaSeqPopulationCaptureToBiotype
 add primary key (rnaSeqPopulationCaptureId, geneBioTypeId);
-/*!40000 ALTER TABLE `rnaSeqPopulationCaptureToBiotypeExcludedAbsentCalls` ENABLE KEYS */;
+/*!40000 ALTER TABLE `rnaSeqPopulationCaptureToBiotype` ENABLE KEYS */;
 
 /*!40000 ALTER TABLE `rnaSeqPopulationCaptureSpeciesMaxRank` DISABLE KEYS */;
 alter table rnaSeqPopulationCaptureSpeciesMaxRank
 add primary key (speciesId, rnaSeqPopulationCaptureId, rnaSeqTechnologyIsSingleCell, sampleMultiplexing);
 /*!40000 ALTER TABLE `rnaSeqPopulationCaptureSpeciesMaxRank` ENABLE KEYS */;
+
+-- *****************************************
+-- RAW DATA COUNTS
+-- *****************************************
+/*!40000 ALTER TABLE `rawDataCount` DISABLE KEYS */;
+alter table rawDataCount
+-- not a primary key because speciesId can be null
+add unique(dataType, speciesId);
+/*!40000 ALTER TABLE `rawDataCount` ENABLE KEYS */;
 
 -- *****************************************
 -- DOWNLOAD FILES

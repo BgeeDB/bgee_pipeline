@@ -5,15 +5,29 @@ include $(PIPELINEROOT)Makefile.common
 all: $(VERIFICATIONFILE)
 
 ## first we check that all condition used in annotation are valid for the species
+## then that the is_a part_of relations of the anat. entities and cell types they use match the chains
+## of direct relations valid in the species (see check_condition_terms_relations.sql). Terms added by hand
+## to follow the last release of UBERON or CL can lack indirect relations, or be disconnected from the root.
+## The propagation of the conditions reads the stored relations without walking the graph, so this step
+## fails on any problem, and no condition is propagated until the relations are fixed (for instance with
+## the step relationsToUpdate_directsIndirects.sql of the uberon pipeline).
 $(OUTPUT_DIR)conditions_not_existing:
 	@printf "Conditions with anat. entity not existing in related species:\n" > $@.tmp
 	@$(MYSQL) -e "SELECT DISTINCT t1.speciesId, t1.conditionId, t1.exprMappedConditionId, t1.anatEntityId, t3.anatEntityName, t1.stageId, t4.stageName, t1.sex, t1.strain FROM cond AS t1 LEFT OUTER JOIN anatEntityTaxonConstraint AS t2 ON t1.anatEntityId = t2.anatEntityId AND (t2.speciesId IS NULL OR t1.speciesId = t2.speciesId) LEFT OUTER JOIN anatEntity AS t3 ON t3.anatEntityId = t1.anatEntityId LEFT OUTER JOIN stage AS t4 ON t1.stageId = t4.stageId LEFT OUTER JOIN rnaSeqLibraryAnnotatedSample AS t12 ON t12.conditionId = t1.conditionId LEFT OUTER JOIN inSituSpot AS t13 ON t13.conditionId = t1.conditionId WHERE t2.anatEntityId IS NULL AND (t12.conditionId IS NOT NULL OR t13.conditionId IS NOT NULL) ORDER BY t1.speciesId LIMIT 1000;" >> $@.tmp 2> $@.warn
 	@echo >> $@.tmp
 	@printf "Conditions with dev. stage not existing in related species:\n" >> $@.tmp
 	@$(MYSQL) -e "SELECT DISTINCT t1.speciesId, t1.conditionId, t1.exprMappedConditionId, t1.anatEntityId, t3.anatEntityName, t1.stageId, t4.stageName, t1.sex, t1.strain FROM cond AS t1 LEFT OUTER JOIN stageTaxonConstraint AS t2 ON t1.stageId = t2.stageId AND (t2.speciesId IS NULL OR t1.speciesId = t2.speciesId) LEFT OUTER JOIN anatEntity AS t3 ON t3.anatEntityId = t1.anatEntityId LEFT OUTER JOIN stage AS t4 ON t1.stageId = t4.stageId LEFT OUTER JOIN rnaSeqLibraryAnnotatedSample AS t12 ON t12.conditionId = t1.conditionId LEFT OUTER JOIN inSituSpot AS t13 ON t13.conditionId = t1.conditionId WHERE t2.stageId IS NULL AND (t12.conditionId IS NOT NULL OR t13.conditionId IS NOT NULL) ORDER BY t1.speciesId LIMIT 1000;" >> $@.tmp 2>> $@.warn
-	@$(MV) $@.tmp $@
+	@echo >> $@.tmp
 	@printf "Conditions with celltype not existing in related species:\n" >> $@.tmp
-	@$(MYSQL) -e "SELECT DISTINCT t1.speciesId, t1.conditionId, t1.exprMappedConditionId, t1.anatEntityId, t3.anatEntityName, t1.cellTypeId, t5.anatEntityId, t1.stageId, t4.stageName, t1.sex, t1.strain FROM cond AS t1 LEFT OUTER JOIN anatEntityTaxonConstraint AS t2 ON t1.cellTypeId = t2.anatEntityId AND (t2.speciesId IS NULL OR t1.speciesId = t2.speciesId) LEFT OUTER JOIN anatEntity AS t3 ON t3.anatEntityId = t1.anatEntityId LEFT OUTER JOIN stage AS t4 ON t1.stageId = t4.stageId LEFT OUTER JOIN anatEntity AS t5 ON t5.anatEntityId = t1.cellTypeId LEFT OUTER JOIN rnaSeqLibraryAnnotatedSample AS t12 ON t12.conditionId = t1.conditionId LEFT OUTER JOIN inSituSpot AS t13 ON t13.conditionId = t1.conditionId WHERE t2.anatEntityId IS NULL AND (t12.conditionId IS NOT NULL OR t13.conditionId IS NOT NULL) ORDER BY t1.speciesId LIMIT 1000;" >> $@.tmp 2> $@.warn
+	@$(MYSQL) -e "SELECT DISTINCT t1.speciesId, t1.conditionId, t1.exprMappedConditionId, t1.anatEntityId, t3.anatEntityName, t1.cellTypeId, t5.anatEntityName AS cellTypeName, t1.stageId, t4.stageName, t1.sex, t1.strain FROM cond AS t1 LEFT OUTER JOIN anatEntityTaxonConstraint AS t2 ON t1.cellTypeId = t2.anatEntityId AND (t2.speciesId IS NULL OR t1.speciesId = t2.speciesId) LEFT OUTER JOIN anatEntity AS t3 ON t3.anatEntityId = t1.anatEntityId LEFT OUTER JOIN stage AS t4 ON t1.stageId = t4.stageId LEFT OUTER JOIN anatEntity AS t5 ON t5.anatEntityId = t1.cellTypeId LEFT OUTER JOIN rnaSeqLibraryAnnotatedSample AS t12 ON t12.conditionId = t1.conditionId LEFT OUTER JOIN inSituSpot AS t13 ON t13.conditionId = t1.conditionId WHERE t1.cellTypeId IS NOT NULL AND t2.anatEntityId IS NULL AND (t12.conditionId IS NOT NULL OR t13.conditionId IS NOT NULL) ORDER BY t1.speciesId LIMIT 1000;" >> $@.tmp 2>> $@.warn
+	@echo >> $@.tmp
+	@printf "Anat. entities and cell types of the conditions whose relations do not match the chains of direct relations (there should be none):\n" >> $@.tmp
+	@for speciesId in `$(MYSQL) -N -e "SELECT speciesId FROM species ORDER BY speciesId"`; do \
+		(echo "SET @speciesId = $$speciesId;"; cat check_condition_terms_relations.sql) | $(MYSQL) -N || exit 1; \
+	done > $@.relations 2>> $@.warn
+	@cat $@.relations >> $@.tmp
+	@if [[ -s $@.relations ]]; then $(RM) $@.relations; echo "Relations of condition terms to fix, see $@.tmp" >&2; exit 1; fi
+	@$(RM) $@.relations
 	@$(MV) $@.tmp $@
 
 
@@ -26,6 +40,7 @@ $(OUTPUT_DIR)conditions_not_existing:
 ## - insert global conditions, global conditions to self cond and global cond direct relations to be able to generate the condition graph at API startup
 
 # this step exclude calls coming from genes not targeted by the library preparation (e.g. non-polyA biotypes for polyA libraries) and also remove p-values for these excluded calls (optionnal). This step is important to run before inserting expression info for RNA-Seq as it will exclude some calls and update their p-value. It will impact the ranks and thus the scores, weight and numObs of the calls used to populate the expression table.
+#XXX this step is one of the longuest from post_processing. It could maybe be removed. To discuss before taking any decision.
 $(OUTPUT_DIR)rnaseq_exclusion:
 	@perl rna_seq_exclusion.pl -bgee=$(BGEECMD) -initPostProcessing=0 -pre_filtering -biotype_filtering -speciesToProcess=- -numberThreads=40 > $@.tmp 2>$@.err
 	@if [[ ! -s $@.err ]]; then $(RM) $@.err; fi
@@ -69,22 +84,55 @@ $(OUTPUT_DIR)ranksRnaSeq: $(OUTPUT_DIR)insert_rna_seq_expression
 	@$(MV) $@.tmp $@
 
 # rule managing generation and insertion of PValue, Score, Weight and NumberObs in the expression table for all RNA-Seq datatypes.
-# This step tool less than one day to run for Bgee 16.0 with 76000 conditions
-$(OUTPUT_DIR)updateExpressionRnaSeq: #$(OUTPUT_DIR)ranksRnaSeq
-	@perl rna_seq_expression_update.pl -bgee=$(BGEECMD) -numberThreads=40 -allDatatypes -processAll> $@.tmp 2> $@.warn
+# This step took less than one day to run for Bgee 16.0 with 76000 conditions
+#XXX WARNING : For incremental minor updates the argument --processAll has to be added to the script to first reset all weight, numberObs, score and pValues to NULL
+#TODO: We could automate the --processAll functionality by using the minor release version. If ```minor_release != 0``` then `the script first reset expression values
+$(OUTPUT_DIR)updateExpressionRnaSeq: $(OUTPUT_DIR)ranksRnaSeq
+	@perl update_rna_seq_expression.pl -bgee=$(BGEECMD) -numberThreads=40 -allDatatypes > $@.tmp 2> $@.warn
 	@$(MV) $@.tmp $@
 
 # rule managing generation and insertion of PValue, Score, Weight and NumberObs in the expression table for in situ data
-#TODO: this script has to be implemented.
-$(OUTPUT_DIR)updateExpressionInSitu:$(OUTPUT_DIR)ranksRnaSeq
-	@perl in_situ_expression_update.pl -bgee=$(BGEECMD) -numberThreads=40 -debug > $@.tmp 2> $@.warn
+#XXX WARNING : For incremental minor updates the argument --processAll has to be added to the script to first reset all weight, numberObs, score and pValues to NULL
+#TODO: We could automate the --processAll functionality by using the minor release version. If ```minor_release != 0``` then `the script first reset expression values
+$(OUTPUT_DIR)updateExpressionInSitu:
+	@perl update_in_situ_expression.pl -bgee=$(BGEECMD) -parallel_jobs=40 > $@.tmp 2> $@.warn
+	@$(MV) $@.tmp $@
+
+# Checks the expression table once the RNA-Seq and in situ data are inserted: no row without data, no p-value of 0
+# (the RNA-Seq p-values are floored at 1e-15), and maximum scores, weights and numbers of observations fitting their
+# columns. Scans the whole table: 13 minutes for Bgee 16.0.
+$(OUTPUT_DIR)checkExpressionPvalues: $(OUTPUT_DIR)updateExpressionRnaSeq $(OUTPUT_DIR)updateExpressionInSitu
+	@printf "Checks of the expression table: rows_without_data and the *_zero columns should be 0, the *_max_score columns at most 100\n" > $@.tmp
+	@$(MYSQL) -E -e "SELECT COUNT(*) AS nb_rows, SUM(bulkScore IS NULL AND fullLengthScore IS NULL AND dropletScore IS NULL AND inSituScore IS NULL) AS rows_without_data, SUM(bulkPValue IS NOT NULL) AS bulk_n, SUM(bulkPValue = 0) AS bulk_zero, SUM(bulkPValue = 0.000000000000001) AS bulk_at_floor, MAX(bulkWeight) AS bulk_max_weight, MAX(bulkNumberObs) AS bulk_max_obs, MAX(bulkScore) AS bulk_max_score, SUM(fullLengthPValue IS NOT NULL) AS fullLength_n, SUM(fullLengthPValue = 0) AS fullLength_zero, SUM(fullLengthPValue = 0.000000000000001) AS fullLength_at_floor, MAX(fullLengthWeight) AS fullLength_max_weight, MAX(fullLengthNumberObs) AS fullLength_max_obs, MAX(fullLengthScore) AS fullLength_max_score, SUM(dropletPValue IS NOT NULL) AS droplet_n, SUM(dropletPValue = 0) AS droplet_zero, SUM(dropletPValue = 0.000000000000001) AS droplet_at_floor, MAX(dropletWeight) AS droplet_max_weight, MAX(dropletNumberObs) AS droplet_max_obs, MAX(dropletScore) AS droplet_max_score, SUM(inSituPValue IS NOT NULL) AS inSitu_n, SUM(inSituPValue = 0) AS inSitu_zero, SUM(inSituPValue = 0.000000000000001) AS inSitu_at_floor, MAX(inSituWeight) AS inSitu_max_weight, MAX(inSituNumberObs) AS inSitu_max_obs, MAX(inSituScore) AS inSitu_max_score FROM expression;" >> $@.tmp 2> $@.warn
 	@$(MV) $@.tmp $@
 
 # Since Bgee 16.0 we do not propagate calls anymore. We need to insert globalCond condToSelfGlobalCond and globalCondRelation.
 # these info are used to generate On-the-fly propagation of calls in the API.
 # took 8 hours to run for Bgee 16.0 (6 hours just for mouse) with 25 threads
-$(OUTPUT_DIR)insertGlobalCond: #$(OUTPUT_DIR)updateExpressionInSitu $(OUTPUT_DIR)updateExpressionRnaSeq
+$(OUTPUT_DIR)insertGlobalCond: $(OUTPUT_DIR)checkExpressionPvalues $(OUTPUT_DIR)conditions_not_existing
 	@$(JAVA_NO_JAR) -Djava.util.concurrent.ForkJoinPool.common.parallelism=25 -jar $(PIPELINEROOT)$(BGEEPIPELINEJAR) InsertPropagatedConditions insertGlobalConditions - - > $@.tmp 2> $@.warn
+# The condObservedXXX fields of globalCond are not written by InsertPropagatedConditions:
+# they say, per condition parameter, whether that parameter value was annotated in a raw
+# condition, and every filter on observed data compares them to 1. Without these updates
+# they keep their default of 0 and such a filter returns nothing.
+# Written as IN/EXISTS rather than as a join on cond: a join enumerates every matching
+# raw condition per global condition, while these forms stop at the first match.
+	@$(MYSQL) -e "UPDATE globalCond g SET condObservedAnatEntity = 1 WHERE g.condObservedAnatEntity = 0 AND g.anatEntityId IN (SELECT DISTINCT c.anatEntityId FROM cond c);" >> $@.tmp 2>> $@.warn
+	@$(MYSQL) -e "UPDATE globalCond g SET condObservedCellType = 1 WHERE g.condObservedCellType = 0 AND (g.cellTypeId IN (SELECT DISTINCT c.cellTypeId FROM cond c WHERE c.cellTypeId IS NOT NULL) OR g.cellTypeId = 'GO:0005575' AND EXISTS (SELECT 1 FROM cond c2 WHERE c2.cellTypeId IS NULL));" >> $@.tmp 2>> $@.warn
+	@$(MYSQL) -e "UPDATE globalCond g SET condObservedStage = 1 WHERE g.condObservedStage = 0 AND g.stageId IN (SELECT DISTINCT c.stageId FROM cond c);" >> $@.tmp 2>> $@.warn
+	@$(MYSQL) -e "UPDATE globalCond g SET condObservedSex = 1 WHERE g.condObservedSex = 0 AND (g.sex IN (SELECT DISTINCT c.sex FROM cond c) OR g.sex = 'any' AND EXISTS (SELECT 1 FROM cond c2 WHERE c2.sex IN ('not annotated', 'mixed', 'NA')));" >> $@.tmp 2>> $@.warn
+	@$(MYSQL) -e "UPDATE globalCond g SET condObservedStrain = 1 WHERE g.condObservedStrain = 0 AND (g.strain IN (SELECT DISTINCT c.strain FROM cond c) OR g.strain = 'wild-type' AND EXISTS (SELECT 1 FROM cond c2 WHERE c2.strain IN ('mix of breed', 'not annotated', 'NA', 'multiple breeds', '(Missing)', 'confidential_restricted_data', 'wild-type', 'mixed-breed')));" >> $@.tmp 2>> $@.warn
+	@$(MV) $@.tmp $@
+
+# Fills the table rawDataCount with the numbers of experiments, libraries, assays and processed expression values
+# of each data type, per species and over all species. The web application reads these counts, and fails if they are missing.
+# To run once all RNA-Seq and in situ data are inserted, and AGAIN each time raw data are inserted or deleted
+# (e.g., with delete_geneResult_per_experiment.pl): remove the output file of this rule first, otherwise make
+# considers that there is nothing to do. The table must then be copied along with the data to the other servers.
+# This rule is part of the default target. It has no prerequisite because it only reads the raw data, that the other
+# rules neither insert nor delete: it can thus also be run again alone, without triggering the other rules.
+$(OUTPUT_DIR)insertRawDataCount:
+	@perl insert_raw_data_count.pl -bgee=$(BGEECMD) -numberThreads=10 > $@.tmp 2> $@.warn
 	@$(MV) $@.tmp $@
 
 # Since Bgee 15.0, to allow computations of global expression calls from different nodes, we first insert the global conditions,
@@ -319,9 +367,10 @@ $(OUTPUT_DIR)norm_ranks: $(OUTPUT_DIR)verificationRanksGlobal
 	@$(MV) $@.tmp $@
 
 
-$(VERIFICATIONFILE): $(OUTPUT_DIR)conditions_not_existing $(OUTPUT_DIR)globalExpression $(OUTPUT_DIR)ranksAffy $(OUTPUT_DIR)ranksRnaSeq $(OUTPUT_DIR)ranksEST $(OUTPUT_DIR)ranksInSitu $(OUTPUT_DIR)norm_ranks
-	@cat $(OUTPUT_DIR)norm_ranks >> $@.tmp
+# insertGlobalCond triggers all the rules inserting the expression data
+$(VERIFICATIONFILE): $(OUTPUT_DIR)conditions_not_existing $(OUTPUT_DIR)insertGlobalCond $(OUTPUT_DIR)insertRawDataCount
+	@cat $(OUTPUT_DIR)checkExpressionPvalues $(OUTPUT_DIR)insertRawDataCount > $@.tmp
 	@$(MV) $@.tmp $@
 
 clean:
-	-@$(RM) -R $(VERIFICATIONFILE) $(OUTPUT_DIR)conditions_not_existing $(OUTPUT_DIR)globalExpression $(OUTPUT_DIR)ranksAffy $(OUTPUT_DIR)ranksRnaSeq $(OUTPUT_DIR)ranksEST $(OUTPUT_DIR)ranksInSitu $(OUTPUT_DIR)norm_ranks
+	-@$(RM) -R $(VERIFICATIONFILE) $(OUTPUT_DIR)conditions_not_existing $(OUTPUT_DIR)globalExpression $(OUTPUT_DIR)ranksAffy $(OUTPUT_DIR)ranksRnaSeq $(OUTPUT_DIR)ranksEST $(OUTPUT_DIR)ranksInSitu $(OUTPUT_DIR)norm_ranks $(OUTPUT_DIR)insertRawDataCount

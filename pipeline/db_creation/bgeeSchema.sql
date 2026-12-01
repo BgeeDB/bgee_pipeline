@@ -491,6 +491,7 @@ create table gene (
 -- (for instance, bonobo; we use chimp genome)
     ensemblGene boolean not null default 1 COMMENT 'Is the gene in Ensembl (default) (= 1), if not (= 0)',
     seqRegionName varchar(255) not null default '' COMMENT 'Chromosomal or assembly name where this gene is',
+    geneLength mediumint unsigned default null COMMENT 'Median of the lengths of the isoforms of this gene, an isoform length being the summed length of its exons. Reproduces the median calculation of GTFtools, as required for feature_length by the scFAIR schema. NULL for species inserted from a non-Ensembl source, for which no Ensembl JSON is available',
     geneMappedToGeneIdCount tinyint unsigned not null default 1 COMMENT 'number of genes in the Bgee database with the same Ensembl gene ID. In Bgee, for some species with no genome available, we use the genome of a closely-related species, such as chimpanzee genome for analyzing bonobo data. For this reason, a same Ensembl gene ID can be mapped to several species in Bgee. The value returned here is equal to 1 when the Ensembl gene ID is uniquely used in the Bgee database.',
     expressionSummary varchar(255) not null default '' COMMENT 'Sentence generated from propagated expression calls that summarizes the expression for the anatomical entity and the celltype'
 ) engine = innodb;
@@ -571,22 +572,23 @@ create table remapExpression (
 
 create table globalCond (
     globalConditionId mediumint unsigned not null,
-    anatEntityId          varchar(20)  COMMENT 'Uberon anatomical entity ID. Can be null in this table if this condition aggregates data according to other condition parameters (e.g., grouping all data in a same stage whatever the organ is).',
-    cellTypeId            varchar(20)  default null COMMENT 'A second uberon anatomical entity ID used to manage composition of anatomical entities. Used only for single cell data for postcomposition of anatomical entity ID and cell type ID',
-    stageId               varchar(20)  COMMENT 'Uberon stage ID. Can be null in this table if this condition aggregates data according to other condition parameters (e.g., grouping all data in a same organ whatever the dev. stage is).',
+    anatEntityId          varchar(20)  not null COMMENT 'Uberon anatomical entity ID. Never null: the root of the anatomical entities, BGEE:0000000, is used when this condition aggregates data according to other condition parameters (e.g., grouping all data in a same stage whatever the organ is).',
+    cellTypeId            varchar(20)  not null COMMENT 'A second uberon anatomical entity ID used to manage composition of anatomical entities. Used only for single cell data for postcomposition of anatomical entity ID and cell type ID. Never null: the root of the cell types, GO:0005575, is used when this condition has no cell type.',
+    stageId               varchar(20)  not null COMMENT 'Uberon stage ID. Never null: the root of the stages, UBERON:0000104, is used when this condition aggregates data according to other condition parameters (e.g., grouping all data in a same organ whatever the dev. stage is).',
     speciesId             mediumint unsigned not null COMMENT 'NCBI species taxon ID',
 -- NA: not available from source information
 -- not annotated: information not captured by Bgee
 -- If an ENUM column is declared NOT NULL, its default value is the first element of the list
 -- In this table, only 'any' is used to replace 'not annotated', 'NA', 'mixed'
 -- and also represents the propagation of calls along the sex 'ontology'.
-    sex enum('any', 'hermaphrodite', 'female', 'male'),
+-- Never null: 'any' is the root of the sexes, used when this condition aggregates data whatever the sex is.
+    sex enum('any', 'hermaphrodite', 'female', 'male') not null,
 -- For now, strains are captured as free-text format, only 4 term are "standardized":
 -- 'NA', 'not annotated', 'wild-type', 'confidential_restricted_data'.
 -- In this table, only 'wild-type' is used to replace 'NA', 'not annotated', and
 -- 'confidential_restricted_data', as for conditions used in expression table.
-    strain varchar(100)
-    COMMENT 'Strain information. NA: not available from source information; not annotated: information not captured by Bgee; confidential_restricted_data: information cannot be disclosed publicly',
+    strain varchar(100) not null
+    COMMENT 'Strain information. NA: not available from source information; not annotated: information not captured by Bgee; confidential_restricted_data: information cannot be disclosed publicly. Never null: wild-type is used when this condition aggregates data whatever the strain is.',
 
 -- ** RANKS **
 -- max ranks in each data type and condition, notably used to allow normalization
@@ -597,10 +599,24 @@ create table globalCond (
 -- it is irrelevant to consider a sum of the number of distinct ranks in each sample for weighting
 -- the mean.
 -- Note: these values are the same for all genes in a condition-species, this is why they are stored in this table.
-    bulkMaxRank decimal(9,2) unsigned,
-    singleCellMaxRank decimal(9,2) unsigned,
-    inSituMaxRank decimal(9,2) unsigned
-) engine = innodb COMMENT 'This table includes "real" conditions used in the raw expression table, but mostly conditions resulting from the propagation of expression calls. It results from the computation of propagated calls according to different condition parameters combination (e.g., grouping all data in a same anat. entity, or all data in a same anat. entity - stage, or data in anat. entity - sex). This is why the fields anatEntityId, stageId, sex, strain, can be null in this table (but not all of them at the same time).';
+  affymetrixMaxRank decimal(9,2) unsigned DEFAULT NULL,
+  rnaSeqMaxRank decimal(9,2) unsigned DEFAULT NULL,
+  scRnaSeqFullLengthMaxRank decimal(9,2) unsigned DEFAULT NULL,
+  scRnaSeqTargetBasedMaxRank decimal(9,2) unsigned DEFAULT NULL,
+  estMaxRank decimal(9,2) unsigned DEFAULT NULL,
+  inSituMaxRank decimal(9,2) unsigned DEFAULT NULL,
+
+
+-- ** OBSERVED CONDITION PARAMETERS **
+-- These fields are not set when the global conditions are inserted: they are updated afterwards
+-- from the raw conditions of the table cond, by the rule insertGlobalCond of the post_processing
+-- Makefile. The filtering of the calls on observed data relies on them.
+    condObservedAnatEntity tinyint(1) not null default 0 COMMENT 'A boolean defining whether this condition has been observed in annotations, in any species (maybe a different one from the species of this global condition), considering only the anat. entity parameter.',
+    condObservedCellType tinyint(1) not null default 0 COMMENT 'A boolean defining whether this condition has been observed in annotations, in any species (maybe a different one from the species of this global condition), considering only the cell type parameter.',
+    condObservedStage tinyint(1) not null default 0 COMMENT 'A boolean defining whether this condition has been observed in annotations, in any species (maybe a different one from the species of this global condition), considering only the dev. stage parameter.',
+    condObservedSex tinyint(1) not null default 0 COMMENT 'A boolean defining whether this condition has been observed in annotations, in any species (maybe a different one from the species of this global condition), considering only the sex parameter.',
+    condObservedStrain tinyint(1) not null default 0 COMMENT 'A boolean defining whether this condition has been observed in annotations, in any species (maybe a different one from the species of this global condition), considering only the strain parameter.'
+) engine = innodb COMMENT 'This table includes "real" conditions used in the raw expression table, but mostly conditions resulting from the propagation of expression calls. It results from the computation of propagated calls according to different condition parameters combination (e.g., grouping all data in a same anat. entity, or all data in a same anat. entity - stage, or data in anat. entity - sex). A condition parameter that is not part of the combination is never null: it is set to the root of that parameter (anatEntityId BGEE:0000000, cellTypeId GO:0005575, stageId UBERON:0000104, sex any, strain wild-type).';
 
 CREATE TABLE globalCondRelation (
     sourceGlobalConditionId mediumint unsigned NOT NULL,
@@ -913,6 +929,24 @@ create table rnaSeqPopulationCaptureSpeciesMaxRank (
 ) engine = innodb;
 
 -- ****************************************************
+-- RAW DATA COUNTS
+-- ****************************************************
+
+-- This table stores, for each data type, the counts of raw data of each species and of all species together.
+-- It contains one row per data type and species, even when there is no data (the counts are then 0),
+-- and one row per data type with a null speciesId for the counts over all species.
+create table rawDataCount (
+-- if speciesId is null, the counts are over all species.
+-- The experiment counts of the species must never be summed: an experiment can study several species.
+    speciesId mediumint unsigned COMMENT 'NCBI species taxon id, or null for the counts over all species',
+    dataType enum('in situ', 'rna-seq', 'single-cell RNA-Seq') not null COMMENT 'Data type',
+    experimentCount int unsigned not null COMMENT 'Number of distinct experiments',
+    libraryCount int unsigned COMMENT 'Number of distinct RNA-Seq libraries, null for in situ data',
+    assayCount int unsigned not null COMMENT 'Number of annotated samples for RNA-Seq data, number of distinct combinations of evidence and condition for in situ data',
+    callCount bigint unsigned not null COMMENT 'Number of processed expression values, including the values excluded from the generation of the calls: number of rows in rnaSeqLibraryAnnotatedSampleGeneResult for RNA-Seq data, in inSituSpot for in situ data'
+) engine = innodb;
+
+-- ****************************************************
 -- SUMMARY EXPRESSION CALLS
 -- ****************************************************
 
@@ -923,27 +957,26 @@ create table expression (
     expressionId int unsigned not null COMMENT 'Internal expression ID, not stable between releases.',
     bgeeGeneId mediumint unsigned not null COMMENT 'Internal gene ID, not stable between releases.',
     conditionId mediumint unsigned not null COMMENT 'ID of condition in the related condition table ("cond"), not stable between releases.',
-    bulkScore decimal(9,2) unsigned not null COMMENT 'The score of the expression call in the bulk RNA-Seq protocol',
-    bulkPValue decimal(31,30) unsigned not null COMMENT 'The p-value of the expression call in the bulk RNA-Seq protocol',
+    bulkScore decimal(5,2) unsigned not null COMMENT 'The score of the expression call in the bulk RNA-Seq protocol',
+    bulkPValue decimal(16,15) unsigned not null COMMENT 'The p-value of the expression call in the bulk RNA-Seq protocol',
     bulkWeight bigint unsigned not null COMMENT 'The weight of the expression call in the bulk RNA-Seq protocol',
     bulkNumberObs smallint unsigned not null COMMENT 'The number of observations for the expression call in the bulk RNA-Seq protocol',
-    fullLengthScore decimal(9,2) unsigned not null COMMENT 'The score of the expression call in the full-length single-cell RNA-Seq protocol',
-    fullLengthPValue decimal(31,30) unsigned not null COMMENT 'The p-value of the expression call in the full-length single-cell RNA-Seq protocol',
+    fullLengthScore decimal(5,2) unsigned not null COMMENT 'The score of the expression call in the full-length single-cell RNA-Seq protocol',
+    fullLengthPValue decimal(16,15) unsigned not null COMMENT 'The p-value of the expression call in the full-length single-cell RNA-Seq protocol',
     fullLengthWeight bigint unsigned not null COMMENT 'The weight of the expression call in the full-length single-cell RNA-Seq protocol',
     fullLengthNumberObs smallint unsigned not null COMMENT 'The number of observations for the expression call in the full-length single-cell RNA-Seq protocol',
-    dropletScore decimal(9,2) unsigned not null COMMENT 'The score of the expression call in the droplet-based single-cell RNA-Seq protocol',
-    dropletPValue decimal(31,30) unsigned not null COMMENT 'The p-value of the expression call in the droplet-based single-cell RNA-Seq protocol',
+    dropletScore decimal(5,2) unsigned not null COMMENT 'The score of the expression call in the droplet-based single-cell RNA-Seq protocol',
+    dropletPValue decimal(16,15) unsigned not null COMMENT 'The p-value of the expression call in the droplet-based single-cell RNA-Seq protocol',
     dropletWeight bigint unsigned not null COMMENT 'The weight of the expression call in the droplet-based single-cell RNA-Seq protocol',
     dropletNumberObs smallint unsigned not null COMMENT 'The number of observations for the expression call in the droplet-based single-cell RNA-Seq protocol',
-    inSituScore decimal(9,2) unsigned not null COMMENT 'The score of the expression call in the in situ hybridization protocol',
-    inSituPValue decimal(31,30) unsigned not null COMMENT 'The p-value of the expression call in the in situ hybridization protocol',
+    inSituScore decimal(5,2) unsigned not null COMMENT 'The score of the expression call in the in situ hybridization protocol',
+    inSituPValue decimal(16,15) unsigned not null COMMENT 'The p-value of the expression call in the in situ hybridization protocol',
     inSituWeight bigint unsigned not null COMMENT 'The weight of the expression call in the in situ hybridization protocol',
     inSituNumberObs smallint unsigned not null COMMENT 'The number of observations for the expression call in the in situ hybridization protocol'
 ) engine = innodb
 comment = 'This table is a summary of expression calls for a given gene-condition (anatomical entity - developmental stage - sex- strain), over all the experiments and data types, with no propagation nor experiment expression summary.';
 
 
--- select((select count(1) from rnaSeqExperiment) + (select count(1) from rnaSeqLibrary) + (select count(1) from rnaSeqResults) + (select count(1) from rnaSeqExperimentToKeyword) + (select count(1) from author) + (select count(1) from chipType) + (select count(1) from dataSource) + (select count(1) from dataType) + (select count(1) from deaChipsGroup) + (select count(1) from detectionType) + (select count(1) from differentialExpression) + (select count(1) from differentialExpressionAnalysis) + (select count(1) from differentialExpressionAnalysisType) + (select count(1) from expression) + (select count(1) from gene) + (select count(1) from geneBioType) + (select count(1) from geneFamily) + (select count(1) from geneFamilyPredictionMethod) + (select count(1) from geneNameSynonym) + (select count(1) from geneOntologyDescendants) + (select count(1) from geneOntologyTerm) + (select count(1) from geneToTerm) + (select count(1) from geneXRef) + (select count(1) from globalExpression) + (select count(1) from globalExpressionToExpression) + (select count(1) from hogDescendants) + (select count(1) from hogExpression) + (select count(1) from hogExpressionSummary) + (select count(1) from hogExpressionToExpression) + (select count(1) from hogNameSynonym) + (select count(1) from hogRelationship) + (select count(1) from hogXRef) + (select count(1) from homologousOrgansGroup) + (select count(1) from inSituEvidence) + (select count(1) from inSituExperiment) + (select count(1) from inSituExperimentToKeyword) + (select count(1) from inSituSpot) + (select count(1) from keyword) + (select count(1) from metaStage) + (select count(1) from metaStageNameSynonym) + (select count(1) from normalizationType) + (select count(1) from organ) + (select count(1) from organDescendants) + (select count(1) from organNameSynonym) + (select count(1) from organRelationship) + (select count(1) from species) + (select count(1) from stage) + (select count(1) from stageNameSynonym) + (select count(1) from stageXRef));
 
 -- ******************************************
 -- AVAILABLE FILES FOR DOWNLOAD
@@ -960,7 +993,7 @@ create table downloadFile (
    'rnaseq_annot', 'rnaseq_data', 'full_length_annot', 'full_length_data', 'droplet_based_annot',
    'droplet_based_data', 'droplet_based_h5ad', 'full_length_h5ad'),
   speciesDataGroupId mediumint unsigned not null,
-  downloadFileSize int unsigned not null,
+  downloadFileSize bigint unsigned not null,
   downloadFileConditionParameters set('anatomicalEntity', 'developmentalStage', 'sex', 'strain')
 ) engine = innodb;
 

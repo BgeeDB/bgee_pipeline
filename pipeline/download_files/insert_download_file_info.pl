@@ -260,7 +260,7 @@ sub detect_expression_files {
                         $all_calls_files_info{$data_file}{'file_type'} = 'droplet_based_annot';
                     } elsif ($data_file =~ m/$droplet_based_data_suffix$/) {
                         $all_calls_files_info{$data_file}{'conditions'} = undef;
-                        $all_calls_files_info{$data_file}{'rel_path'} = $prefix."sdroplet_based/$species_dir/$data_file";
+                        $all_calls_files_info{$data_file}{'rel_path'} = $prefix."droplet_based/$species_dir/$data_file";
                         $all_calls_files_info{$data_file}{'size'} = -s $full_data_file;
                         $all_calls_files_info{$data_file}{'data_group'} = $species{$species_dir}{'dataGroupId'};
                         $all_calls_files_info{$data_file}{'file_type'} = 'droplet_based_data';

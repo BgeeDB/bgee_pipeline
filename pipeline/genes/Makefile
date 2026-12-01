@@ -7,13 +7,14 @@ all: $(VERIFICATIONFILE)
 
 # Get the UniProt AC <-> ID mapping missing in Ensembl xrefs
 uniprotAC_ID:
-	$(WGET) -q 'https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_trembl.dat.gz' -O - | zgrep -P '^(ID|AC|\/\/)' > $(INPUT_DIR)/trembl-ac-id.dat
+	$(WGET) -q 'https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_trembl.dat.gz' -O - | zgrep -P '^(ID|AC|\/\/)' > /tmp/trembl-ac-id.dat
 	$(WGET) -q 'https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.dat.gz'  -O - | zgrep -P '^(ID|AC|\/\/)' > $(INPUT_DIR)/sprot-ac-id.dat
 	# Create a single file in generated/genes/uniprot.map  aka  $(OUTPUT_DIR)/uniprot.map with the AC -> ID mapping
-	@perl create_uniprot_ac-id_mapping.pl $(INPUT_DIR)/trembl-ac-id.dat > $(OUTPUT_DIR)/uniprot.map
+	@perl create_uniprot_ac-id_mapping.pl /tmp/trembl-ac-id.dat         > $(OUTPUT_DIR)/uniprot.map
 	@perl create_uniprot_ac-id_mapping.pl $(INPUT_DIR)/sprot-ac-id.dat >> $(OUTPUT_DIR)/uniprot.map
 	# Cleaning
-	xz -9 $(INPUT_DIR)/trembl-ac-id.dat $(INPUT_DIR)/sprot-ac-id.dat
+	$(rm) /tmp/trembl-ac-id.dat
+	xz -9 $(INPUT_DIR)/sprot-ac-id.dat
 	@touch $@
 
 #TODO Need a way to distinct species "hidden" in Bgee, and species with data in Bgee
@@ -28,10 +29,10 @@ genes: $(BGEE_SPECIES_FILEPATH) uniprotAC_ID $(OUTPUT_DIR)/uniprot.map
 		if [[ $$spe == 'heterocephalus_glaber' ]]; then export spe='heterocephalus_glaber_female'; fi; \
 		export url='https://ftp.ensembl.org/pub/release-$(ENSRELEASE)'; \
 		if [[ `echo $$sp | grep 'EnsemblMetazoa$$'` ]]; then export url='http://ftp.ensemblgenomes.org/pub/metazoa/release-$(ENSMETAZOARELEASE)'; fi; \
-		$(WGET) "$$url/json/$$spe/$$spe.json" && $(MV) $$spe.json $(INPUT_DIR)$$spe.json 2>/dev/null || $(RM) $$spe.json; \
-		perl insert_ensembl_genes.pl -species=$$sp -bgee=$(BGEECMD) -uni=$(OUTPUT_DIR)/uniprot.map  $(INPUT_DIR)$$spe.json >> $@.tmp 2>>$@.err; \
-		$(RM) $(INPUT_DIR)$$spe.json; \
-		sleep 60; \
+		$(WGET) -O '/tmp/tt.json' "$$url/json/$$spe/$$spe.json" && $(MV) /tmp/tt.json /tmp/$$spe.json 2>/dev/null || $(RM) /tmp/tt.json; \
+		perl insert_ensembl_genes.pl -species=$$sp -bgee=$(BGEECMD) -uni=$(OUTPUT_DIR)/uniprot.map /tmp/$$spe.json >> $@.tmp 2>>$@.err; \
+		$(RM) /tmp/$$spe.json; \
+		sleep 20; \
 	done
 	# Insert gene information for non-Ensembl species
 	@for sp in `cat $@.species | grep -vi __Ensembl | sed -e 's| .*||'`; do \
