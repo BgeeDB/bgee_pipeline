@@ -144,14 +144,16 @@ for my $exprMappedConditionId ( @exprMappedConditions ){
 
         # As for Bgee 15.1 all target-based protocols have polyA as populationCapture
         #TODO: the script will have to be updated if other population captures are considered
+        # This script only checks: the expressionIds are created by insert_scrna_seq_expression.pl. That script
+        # creates none for a gene whose biotype excludes absent calls and that has no call that is not excluded.
+        # Such a gene is not reported as missing.
+        my $expressionExpected = 1;
         my $expressionId;
         if (!grep(/^$results{$geneId}{'geneBiotypeId'}$/, @polyAExcludedAbsentCalls)) {
-            print "insert everything for gene $geneId, ".$results{$geneId}{'geneBiotypeId'}."\n";
             # select on the expression table
             $expressionId = select_expression($selctExpr, $bgee_thread, $geneId, $exprMappedConditionId);
 
         } else {
-            print "else : $exprMappedConditionId, $geneId ".$results{$geneId}{'geneBiotypeId'}."\n";
             # count the number of calls for which expressionId have to be created
             $countCallsNotExcluded->execute($geneId, $exprMappedConditionId) or die $countCallsNotExcluded->errstr;
             my $countNotExcludedCalls = ();
@@ -163,10 +165,14 @@ for my $exprMappedConditionId ( @exprMappedConditions ){
                 # select on the expression table
                 $expressionId = select_expression($selctExpr, $bgee_thread, $geneId, $exprMappedConditionId);
 
+            } else {
+                $expressionExpected = 0;
             }
         }
-        if (! $expressionId) {
+        # in debug mode SELECT queries are only printed, so no expressionId is retrieved
+        if ($expressionExpected && !$expressionId && !$debug) {
             print "missing expressionId for gene $geneId and condition $exprMappedConditionId\n";
+        }
     }
     $selctExpr->finish;
     $countCallsNotExcluded->finish;
