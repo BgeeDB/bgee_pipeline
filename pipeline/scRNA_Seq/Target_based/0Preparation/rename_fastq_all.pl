@@ -1,13 +1,18 @@
 #!/usr/bin/env perl
 
-# This script is not integrated in the pipeline is has been used to solve a renaming issue
-# after downloading fastq files (see https://www.biostars.org/p/9588563/#9588575). This problem
-# should not happen again so this script could potentially be deleted.
-# Kept it for now...
+# This script is not integrated in the pipeline. It renames again the fastq files of all runs already
+# downloaded, using 0Preparation/rename_fastq.R (the R1 file is the one whose reads start with 10X barcodes).
+# It was created to correct runs downloaded with fastq-dump and renamed with the former approach based on
+# read length, that swapped R1 and R2 files when both had the same length
+# (see https://www.biostars.org/p/9588563/#9588575). The pipeline now renames fastq-dump files with
+# rename_fastq.R (rule parallelized_download), so this script is only useful for runs downloaded before.
+# Files already properly named are not modified. A file renaming.info is written in the FASTQ directory of
+# each renamed run. /!\ all results generated from a renamed run (kallisto, bustools, ...) have to be regenerated.
 
-# example of command to run it :
-# nohup perl 0Preparation/rename_fastq_all.pl -metadataFile=../../../generated_files/scRNA_Seq/Target_based/metadata_info_10X.txt -excludedLibraries=../../../generated_files/scRNA_Seq/Target_based/librariesExcluded.tsv -whitelistFolder=../../../source_files/scRNA_Seq/Target_based/ -fastqDir=/data/FAC/FBM/DEE/mrobinso/bgee_sensitive/FASTQ/scRNAseq/10X/ -queue=urblauna -account=mrobinso_bgee_sensitive &
-# 
+# example of command to run it on the sensitive cluster (use the value of $(CLUSTER_CONTAINER_CMD_WITH_BIND) from
+# Makefile.common for -containerCmd. On curnagl use $(CLUSTER_LOAD_APPTAINER) $(CLUSTER_CONTAINER_CMD_WITH_BIND_CURNAGL)):
+# nohup perl 0Preparation/rename_fastq_all.pl -metadataFile=../../../generated_files/scRNA_Seq/Target_based/metadata_info_10X.txt -whitelistFolder=../../../source_files/scRNA_Seq/Target_based/ -fastqDir=/data/FAC/FBM/DEE/mrobinso/bgee_sensitive/FASTQ/scRNAseq/10X/ -queue=urblauna -account=mrobinso_bgee_sensitive -containerCmd="..." &
+#
 
 use strict;
 use warnings;
@@ -18,33 +23,36 @@ use lib "$FindBin::Bin/../../.."; # Get lib path for Utils.pm
 use Utils;
 use File::Path qw(make_path remove_tree);
 use Time::Piece;
+use Cwd qw(abs_path);
 
 ## Define arguments & their default value
-my ($metadataFile, $excludedLibraries, $fastqDir, $whitelistFolder, $queue, $account) = ('', '', '', '', '', '');
-my ($doNotDownload)          = (0);
+my ($metadataFile, $fastqDir, $whitelistFolder, $queue, $account, $containerCmd) = ('', '', '', '', '', '');
 my %opts = ('metadataFile=s'        => \$metadataFile,
-            'excludedLibraries=s'   => \$excludedLibraries,
             'fastqDir=s'            => \$fastqDir,
             'whitelistFolder=s'     => \$whitelistFolder,
             'queue=s'               => \$queue,
-            'account=s'             => \$account
+            'account=s'             => \$account,
+            'containerCmd=s'        => \$containerCmd
            );
 
 
 ######################## Check arguments ########################
 my $test_options = Getopt::Long::GetOptions(%opts);
-if ( !$metadataFile || $fastqDir eq '' || $excludedLibraries eq '' ||
-    $whitelistFolder eq '' || $queue eq '' || $account eq '') {
+if ( !$metadataFile || $fastqDir eq '' || $whitelistFolder eq '' || $queue eq '' ||
+    $account eq '' || $containerCmd eq '') {
     print "\n\tInvalid or missing argument:
-\t-metadataFile            path to the rna_seq_sample_info.txt file
-\t-excludedLibraries       file containing the ID of all libraries not to download
-\t-whitelistFolder         path to directory containing 10X whitelists
+\t-metadataFile            path to the metadata_info_10X.txt file
+\t-whitelistFolder         path to directory containing the zipped 10X whitelists
 \t-fastqDir                parent directory containing all FASTQ files
 \t-queue                   queue to use to run jobs on the cluster
 \t-account                 account to use to run jobs on the cluster
+\t-containerCmd            command loading the Bgee container
 \n";
     exit 1;
 }
+-d $whitelistFolder or die "whitelist folder $whitelistFolder not found\n";
+# the path is written in the sbatch files: make it absolute so that jobs do not depend on their working directory
+$whitelistFolder = abs_path($whitelistFolder);
 
 require("$FindBin::Bin/../../rna_seq_utils.pl");
 require("$FindBin::Bin/../../target_base_utils.pl");
@@ -72,9 +80,7 @@ foreach my $experimentId (keys %processedLibraries){
             my $jobName = "$jobPrefix$runId";
             my $sbatchTemplate = Utils::sbatch_template($queue, $account, 1,
               5, "$clusterOutputDir/$jobName.out", "$clusterOutputDir/$jobName.err", $jobName);
-            $sbatchTemplate .= "module use /software/module/;\nmodule load R/3.6.1;\nexport PATH=/software/bin:\$PATH;\n\n";
-
-            $sbatchTemplate .=  "Rscript /users/jwollbre/Documents/git/bgee_pipeline/pipeline/scRNA_Seq/Target_based/0Preparation/rename_fastq.R fastqPath=\\\"${fastqRunDir}\\\" runId=\\\"$runId\\\" renaming=\\\"fastqdump\\\" whitelistFolder=\\\"$whitelistFolder\\\" || exit 1;";
+            $sbatchTemplate .=  "$containerCmd Rscript $FindBin::Bin/rename_fastq.R 'fastqPath=\"${fastqRunDir}\"' 'runId=\"$runId\"' 'renaming=\"fastqdump\"' 'whitelistFolder=\"$whitelistFolder\"' || exit 1;";
             $jobs_created++;
             ## create sbatch file and add its path to the hash of sbatch files
             my $sbatchFilePath = "$sbatchDir/$jobName.sbatch";
