@@ -15,6 +15,7 @@
 
 # Alessandro Brandulas Cammarata
 # modified 22/07/2024: Added new intergenic definition to only include intergenic regions of 1kb upstream and downstream of genes to avoid having intergenic regions that do not receive the same amount of noise as genes.
+# modified 17/12/2026: intergenic regions back at 500bp-1500bp from genes, as in BgeeCall and in the Bgee paper. They were at 1500bp-2500bp since April 2025 (Bgee 16.0)
 
 ## From GTF file downloaded from Ensembl, this script prepares a new GTF file (gtf_all) with:
 ## - exonic regions from all transcripts of each gene
@@ -284,23 +285,23 @@ for(gene_nrow in 1:nrow(gene_gtf)){
   intergenic_strand = append(intergenic_strand, as.character(gene_gtf[gene_nrow, 7]))
   if(gene_gtf[gene_nrow, 7] == "+"){
     #Getting intergenic region information for intergenic upstream of forward strand gene
-    intergenic_starts = append(intergenic_starts, max(0, as.numeric(gene_gtf[gene_nrow, 4]) - 2500))
-    intergenics_end = append(intergenics_end, max(0, as.numeric(gene_gtf[gene_nrow, 4]) - 1500))
+    intergenic_starts = append(intergenic_starts, max(0, as.numeric(gene_gtf[gene_nrow, 4]) - 1500))
+    intergenics_end = append(intergenics_end, max(0, as.numeric(gene_gtf[gene_nrow, 4]) - 500))
     intergenic_name = append(intergenic_name, paste0("upstream_", gene_ids[gene_nrow]))
     
     #Getting information for downstream intergenic region
-    intergenic_starts = append(intergenic_starts, max(0, as.numeric(gene_gtf[gene_nrow, 5]) + 1500))
-    intergenics_end = append(intergenics_end, max(0, as.numeric(gene_gtf[gene_nrow, 5]) + 2500))
+    intergenic_starts = append(intergenic_starts, max(0, as.numeric(gene_gtf[gene_nrow, 5]) + 500))
+    intergenics_end = append(intergenics_end, max(0, as.numeric(gene_gtf[gene_nrow, 5]) + 1500))
     intergenic_name = append(intergenic_name, paste0("downstream_", gene_ids[gene_nrow]))
   } else {
     #Getting intergenic region information for intergenic upstream of forward strand gene
-    intergenic_starts = append(intergenic_starts, max(0, as.numeric(gene_gtf[gene_nrow,4]) - 2500))
-    intergenics_end = append(intergenics_end, max(0, as.numeric(gene_gtf[gene_nrow, 4]) - 1500))
+    intergenic_starts = append(intergenic_starts, max(0, as.numeric(gene_gtf[gene_nrow,4]) - 1500))
+    intergenics_end = append(intergenics_end, max(0, as.numeric(gene_gtf[gene_nrow, 4]) - 500))
     intergenic_name = append(intergenic_name, paste0("downstream_", gene_ids[gene_nrow]))
     
     #Getting information for downstream intergenic region
-    intergenic_starts = append(intergenic_starts, max(0, as.numeric(gene_gtf[gene_nrow, 5]) + 1500))
-    intergenics_end = append(intergenics_end, max(0, as.numeric(gene_gtf[gene_nrow, 5]) + 2500))
+    intergenic_starts = append(intergenic_starts, max(0, as.numeric(gene_gtf[gene_nrow, 5]) + 500))
+    intergenics_end = append(intergenics_end, max(0, as.numeric(gene_gtf[gene_nrow, 5]) + 1500))
     intergenic_name = append(intergenic_name, paste0("upstream_", gene_ids[gene_nrow]))
   }
   
