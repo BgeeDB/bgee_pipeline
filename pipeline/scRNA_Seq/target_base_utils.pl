@@ -340,6 +340,24 @@ sub getSingleCellExperiments {
     return %experiments;
 }
 
+# A barcode can be annotated with 2 cellTypeIds separated by a comma (e.g. "FBbt:00007039, FBbt:00110205").
+# For now, as a temporary solution, only the second term is kept (after discussing with Anne, it looks like the first
+# term is a more specific anat. entity term). More than 2 terms stops the pipeline.
+# The calls pipeline (R) keeps the whole string, so this function has to be applied to the cellTypeIds of the barcodes
+# AND of the calls summary, otherwise the calls summary of these cell types is not found at insertion.
+# check_curation.pl applies the same rule.
+#TODO: use the ontology to find the closest common ancestor
+sub selectCellTypeId {
+    my ($cellTypeId) = @_;
+    my @cellTypeIds = split( /,\s+/, $cellTypeId);
+    if ( scalar @cellTypeIds > 2 ) {
+        die "a maximum of 2 cellTypeIds can be present in the column cellTypeId [$cellTypeId]\n";
+    } elsif ( scalar @cellTypeIds == 2 ) {
+        return $cellTypeIds[1];
+    }
+    return $cellTypeId;
+}
+
 ##TODO: the mappedUMI info is not yet implemented in the pipeline but once it is
 ## we just need to uncomment corresponding lines in the function
 sub getCallsSummaryAtLibraryAnnotatedLevel {
@@ -359,7 +377,8 @@ sub getCallsSummaryAtLibraryAnnotatedLevel {
         my @tmp = map { bgeeTrim($_) } map { s/^\"//; s/\"$//; $_ } split(/\t/, $line);
 
         my $libraryId                        = $tmp[0];
-        my $cellTypeId                       = $tmp[1];
+        # same cellTypeId as the one kept for the barcodes (see selectCellTypeId)
+        my $cellTypeId                       = selectCellTypeId($tmp[1]);
         my $authorCellTypeAnnotation         = $tmp[2];
         my $abundanceThreshold               = $tmp[3];
         my $allGenesPercentPresent           = $tmp[6];
@@ -635,19 +654,8 @@ sub getBarcodeToCellType {
                 warn "Warning, wrong format for cellTypeId [$cellTypeId]\n";
                 $discarded = 1;
             } else {
-                #it is possible to have more than one id in this column.
-                #For now, as a temporary solution, if there are more than one term
-                #and exactly 2 terms, then we take the second term (this is because,
-                #after discussing with Anne, it looks like the first term is a more specific
-                #anat. entity term
-                #TODO: modify this part of the pipeline for Bgee 16 and use the ontology to find
-                #the closest common ancestor
-                my @cellTypeIds = split( /,\s+/, $cellTypeId);
-                if(scalar @cellTypeIds > 2) {
-                    die "a maximum of 2 cellTypeIds can be present in the column cellTypeId";
-                } elsif (scalar @cellTypeIds == 2) {
-                    $cellTypeId = $cellTypeIds[1];
-                }
+                #it is possible to have more than one id in this column (see selectCellTypeId)
+                $cellTypeId = selectCellTypeId($cellTypeId);
                
             }
             if ($cellTypeAnnotationStatus eq '' ){

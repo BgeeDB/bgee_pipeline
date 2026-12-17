@@ -461,6 +461,12 @@ for my $expId ( sort keys %processedLibraries ){
                     $libraries{$expId}->{$libraryId}->{'authorStageAnnotation'}, 'cpm', 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, '' , undef, '', '', $insAnnotatedSample,
                     $selectAnnotatedSampleId, $debug);
             } else {
+                # without it, NULL values would be inserted in NOT NULL columns and the insertion would stop with a
+                # database error that does not name the library
+                if ( !defined $callsPipelineSummary{$libraryId}{$cellTypeId}{$authorCellTypeAnnotation} ) {
+                    die "No calls summary for library $libraryId, cellTypeId $cellTypeId and author annotation ",
+                        "[$authorCellTypeAnnotation] although its calls file exists\n";
+                }
                 # first insert annotated sample with metrics from our pipeline
                 $annotatedSampleId = insert_get_annotated_sample($libraryId, $condKeyMap->{'conditionId'},
                     $authorCellTypeAnnotation, $libraries{$expId}->{$libraryId}->{'authorAnatEntityAnnotation'},
