@@ -99,9 +99,11 @@ theoretical_pValue <- function(counts){
   }
   ## select intergenic values with CPM > 0 (because we will use log2 scale)
   selectedRefIntergenic <- dplyr::filter(counts, CPM > 0 & type == "intergenic")
-  ## select genic and ref. intergenic region from the library with CPM > 0
-  selected_count <- dplyr::filter(counts, CPM > 0 & type == "genic")
-  if(nrow(selected_count) == 0) {
+  ## select genic and ref. intergenic region from the library with CPM > 0. The intergenic regions get a pValue
+  ## only to compute the percentage of intergenic regions called present (see cutoff_info). Without it,
+  ## all intergenic regions are absent and this percentage is always 0
+  selected_count <- dplyr::filter(counts, CPM > 0)
+  if(sum(selected_count$type == "genic") == 0) {
     stop("No genic regions with CPM values > 0. No calls will be generated for this library. How can one or several cell(s) be associated to a celltype with no reads mapped to the transcriptome????")
   }
   ## calculate the ratio of reference intergenic that receive reads
