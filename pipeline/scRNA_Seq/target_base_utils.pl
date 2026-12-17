@@ -116,12 +116,14 @@ sub getTargetBaseCuratedLibrariesAnnotation {
                 warn "Warning, wrong format for protocol [$protocol]\n";
                 $discarded = 1;
             }
-            if ($sequencedTranscriptPart ne '3\'end' && $sequencedTranscriptPart ne '5\'end'){
+            if ($sequencedTranscriptPart eq '3\'end') {
+                $sequencedTranscriptPart = '3prime';
+            } elsif ($sequencedTranscriptPart eq '5\'end') {
+                $sequencedTranscriptPart = '5prime';
+            } else {
                 warn "Warning, wrong format for sequencedTranscriptPart",
                     "[$sequencedTranscriptPart]\n";
                 $discarded = 1;
-            } else {
-                $sequencedTranscriptPart = '3prime';
             }
 
             if ( $discarded ){
