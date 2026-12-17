@@ -1271,21 +1271,49 @@ sub check_active_jobs_number_per_account_and_name {
     return $running_jobs;
 }
 
+# Count the final state of the slurm jobs whose name contains $job_prefix and that ran after $starttime
+# (format YYYY-MM-DDTHH:MM:SS). Returns a hash with the number of jobs per state ('completed', 'failed',
+# 'out_of_memory', 'cancelled', 'timeout', 'node_fail' and 'other' for any other state), and under 'not_completed'
+# a reference to the list of the jobs that did not complete, as "jobName (state)".
 sub count_status_finished_jobs {
     my ($job_prefix, $starttime) = @_;
-    my $failed_jobs = `sacct --format="jobId, jobName%50, state" --starttime $starttime | grep \"$job_prefix\" | grep \"FAILED\" | wc -l` || 0;
-    my $completed_jobs = `sacct --format="jobId, jobName%50, state" --starttime $starttime | grep \"$job_prefix\" | grep \"COMPLETED\" | wc -l` || 0;
-    my $out_of_mem_jobs = `sacct --format="jobId, jobName%50, state" --starttime $starttime | grep \"$job_prefix\" | grep \"OUT_OF_M\" | wc -l` || 0;
-    my $cancelled = `sacct --format="jobId, jobName%50, state" --starttime $starttime | grep \"$job_prefix\" | grep \"CANCELLED\" | wc -l` || 0;
-    chomp($completed_jobs);
-    chomp($failed_jobs);
-    chomp($out_of_mem_jobs);
-    chomp($cancelled);
-    my %jobs;
-    $jobs{"completed"} = $completed_jobs;
-    $jobs{"failed"} = $failed_jobs;
-    $jobs{"out_of_memory"} = $out_of_mem_jobs;
-    $jobs{"cancelled"} = $cancelled;
+    # -X: one line per job, without the lines of its steps (batch, extern)
+    # --parsable2: fields separated by |, job names are not truncated
+    my @lines = `sacct -X --noheader --parsable2 --format=JobName,State --starttime $starttime`;
+    warn "Warning, sacct failed, the number of $job_prefix jobs per state is wrong\n"  if ( $? != 0 );
+    my %jobs = map { $_ => 0 } qw(completed failed out_of_memory cancelled timeout node_fail other);
+    $jobs{'not_completed'} = [];
+    for my $line ( @lines ){
+        chomp $line;
+        my ($job_name, $state) = split(/\|/, $line, 2);
+        next  if ( !defined $state || index($job_name, $job_prefix) == -1 );
+        if ( $state eq 'COMPLETED' ){
+            $jobs{'completed'}++;
+            next;
+        }
+        if    ( $state eq 'FAILED' )        { $jobs{'failed'}++ }
+        elsif ( $state eq 'OUT_OF_MEMORY' ) { $jobs{'out_of_memory'}++ }
+        # sacct writes "CANCELLED by <uid>"
+        elsif ( $state =~ /^CANCELLED/ )    { $jobs{'cancelled'}++ }
+        elsif ( $state eq 'TIMEOUT' )       { $jobs{'timeout'}++ }
+        elsif ( $state eq 'NODE_FAIL' )     { $jobs{'node_fail'}++ }
+        else                                { $jobs{'other'}++ }
+        push @{ $jobs{'not_completed'} }, "$job_name ($state)";
+    }
+    return %jobs;
+}
+
+# Print on STDOUT the number of slurm jobs per final state, and on STDERR the jobs that did not complete.
+# Same arguments and returned hash as count_status_finished_jobs
+sub print_status_finished_jobs {
+    my ($job_prefix, $starttime) = @_;
+    my %jobs = count_status_finished_jobs($job_prefix, $starttime);
+    print "$jobs{'completed'} jobs completed, $jobs{'failed'} jobs failed, $jobs{'out_of_memory'} jobs failed with an out of memory issue, ",
+          "$jobs{'timeout'} jobs reached the time limit, $jobs{'node_fail'} jobs failed because of a node failure, ",
+          "$jobs{'cancelled'} jobs have been cancelled and $jobs{'other'} jobs ended in another state.\n";
+    if ( @{ $jobs{'not_completed'} } ){
+        warn scalar(@{ $jobs{'not_completed'} }), " jobs did not complete:\n", map { "\t$_\n" } @{ $jobs{'not_completed'} };
+    }
     return %jobs;
 }
 

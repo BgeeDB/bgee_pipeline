@@ -129,8 +129,7 @@ while ($jobsRunning > 0) {
     $jobsRunning = Utils::check_active_jobs_number_per_account_and_name($account, $jobPrefix);
 }
 
-my %jobs_status = Utils::count_status_finished_jobs($jobPrefix, $startTime);
-print $jobs_status{"completed"}." jobs completed, ".$jobs_status{"failed"}." jobs failed, ".$jobs_status{"out_of_memory"}." jobs failed with an out of memory issue and ".$jobs_status{"cancelled"}." jobs have been cancelled.\n";
+Utils::print_status_finished_jobs($jobPrefix, $startTime);
 
 ## compress back all .gene2biotype files
 system("xz $gtfDir/*.gene2biotype >/dev/null");

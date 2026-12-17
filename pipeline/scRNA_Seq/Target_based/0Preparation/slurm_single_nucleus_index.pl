@@ -17,6 +17,7 @@ use lib "$FindBin::Bin/../../.."; # Get lib path for Utils.pm
 use Utils;
 use Getopt::Long;
 use Time::localtime;
+use POSIX qw(strftime);
 
 # Define arguments & their default value
 my ($transcriptome_folder, $output_log_folder, $account, $partition, $container_cmd) = ('', '', '', '', '');
@@ -49,6 +50,8 @@ require("$FindBin::Bin/../../target_base_utils.pl");
 
 opendir (DIR, $transcriptome_folder) or die "cannot open directory [$transcriptome_folder]";
 my $job_prefix = "single_nuclei_transcriptome_";
+# CORE::localtime because Time::localtime replaces localtime by a function returning an object
+my $startTime = strftime('%Y-%m-%dT%H:%M:%S', CORE::localtime());
 while (my $file = readdir(DIR)) {
     if($file =~ ('.nascent.gtf$')) {
 
@@ -160,6 +163,7 @@ while ($jobsRunning > 0) {
     sleep(15);
     $jobsRunning = Utils::check_active_jobs_number_per_account_and_name($account, $job_prefix);
 }
+Utils::print_status_finished_jobs($job_prefix, $startTime);
 
 ############ Functions #############
 

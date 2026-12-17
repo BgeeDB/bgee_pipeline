@@ -124,6 +124,5 @@ if ($jobs_created > 0) {
 
     print "all download jobs finished. Run $numberJobRun jobs.\n";
 
-    my %jobs_status = Utils::count_status_finished_jobs($jobPrefix, $startTime);
-    print $jobs_status{"completed"}." jobs completed, ".$jobs_status{"failed"}." jobs failed, ".$jobs_status{"out_of_memory"}." jobs failed with an out of memory issue and ".$jobs_status{"cancelled"}." jobs have been cancelled.\n";
+    Utils::print_status_finished_jobs($jobPrefix, $startTime);
 }

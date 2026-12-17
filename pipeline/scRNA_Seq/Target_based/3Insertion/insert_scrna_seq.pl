@@ -267,6 +267,8 @@ $bgee_connection->disconnect;
 # START INSERTION  #
 ####################
 
+# libraries whose insertion process died (see run_on_finish below)
+my @failedLibraries = ();
 for my $expId ( sort keys %processedLibraries ){
 
     # start a new connection to the database for each experiment in order to avoid connection timeout.
@@ -503,9 +505,17 @@ for my $expId ( sort keys %processedLibraries ){
     $insLib->finish;
     # parse libraries a second time in parallel to fasten insertion
     my $pm = new Parallel::ForkManager($numberCore);
+    # ForkManager runs each library in a child process. A child that dies (SQL error, annotated sample not found...)
+    # stops in the middle of its library, after some gene results were already committed. run_on_finish is called
+    # in the parent process when a child ends, with the libraryId given to start(); a non-zero exit code or a signal
+    # (e.g. killed by the system) means the child failed
+    $pm->run_on_finish( sub {
+        my ($pid, $exitCode, $libraryId, $exitSignal) = @_;
+        push @failedLibraries, "$expId $libraryId"  if ( $exitCode || $exitSignal );
+    });
     for my $libraryId ( sort keys %{$processedLibraries{$expId}} ){
         #start parallelization
-        my $pid = $pm->start and next;
+        my $pid = $pm->start($libraryId) and next;
         if (!exists $pipelineReport{$libraryId} || !exists $callsPipelineSummary{$libraryId}) {
             $pm->finish;
             next;
@@ -763,5 +773,11 @@ for my $expId ( sort keys %processedLibraries ){
     $bgee_metadata->disconnect;
 }
 
+if ( @failedLibraries ){
+    warn "The insertion of these libraries (experimentId libraryId) stopped with an error. Some of their gene results may ",
+         "already be committed, read the XXX note at the top of this script before running it again:\n",
+         map { "\t$_\n" } @failedLibraries;
+    exit 1;
+}
 exit 0;
 

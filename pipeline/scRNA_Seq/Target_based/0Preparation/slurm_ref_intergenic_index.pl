@@ -14,6 +14,7 @@ use Utils;
 use File::Path qw(make_path);
 use Getopt::Long;
 use Time::localtime;
+use POSIX qw(strftime);
 
 # Define arguments & their default value
 my ($transcriptome_folder, $metadata_file, $output_log_folder, $ref_intergenic_folder, $account, $partition, $short_index_length, $container_cmd) = ('', '', '', '', '', '', '', '', '', '');
@@ -52,6 +53,8 @@ my $sbatch_folder = $output_log_folder."/sbatch_ref_intergenic_index/";
 make_path($sbatch_folder);
 my $clusterOutput_folder = $output_log_folder."/clusterOutput_ref_intergenic_index/";
 make_path($clusterOutput_folder);
+# CORE::localtime because Time::localtime replaces localtime by a function returning an object
+my $startTime = strftime('%Y-%m-%dT%H:%M:%S', CORE::localtime());
 foreach my $speciesId (keys %speciesId_to_name) {
     print "Species ID: $speciesId, Species Name: $speciesId_to_name{$speciesId}\n";
     # retrieve files from transcriptome_folder that start with the species name and end with .gtf_all
@@ -125,5 +128,6 @@ while ($jobsRunning > 0) {
     sleep(15);
     $jobsRunning = Utils::check_active_jobs_number_per_account_and_name($account, $job_prefix);
 }
+Utils::print_status_finished_jobs($job_prefix, $startTime);
 
 

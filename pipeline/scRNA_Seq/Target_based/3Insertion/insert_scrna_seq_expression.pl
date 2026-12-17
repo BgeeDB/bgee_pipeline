@@ -102,10 +102,17 @@ sub insert_expression {
 # ITERATING CONDITIONS TO INSERT DATA    #
 ##########################################
 my $pm = new Parallel::ForkManager($number_threads);
+# conditions whose child process died. run_on_finish is called in the parent process when a child ends, with the
+# condition given to start(); a non-zero exit code or a signal means the child failed
+my @failedConditions = ();
+$pm->run_on_finish( sub {
+    my ($pid, $exitCode, $exprMappedConditionId, $exitSignal) = @_;
+    push @failedConditions, $exprMappedConditionId  if ( $exitCode || $exitSignal );
+});
 print "Processing conditions...\n";
 for my $exprMappedConditionId ( @exprMappedConditions ){
     #start parallelization
-    my $pid = $pm->start and next;
+    my $pid = $pm->start($exprMappedConditionId) and next;
 
     # start thread specific connection to the database
     my $bgee_thread = Utils::connect_bgee_db($bgee_connector);
@@ -217,6 +224,10 @@ for my $exprMappedConditionId ( @exprMappedConditions ){
 }
 $pm->wait_all_children;
 
+if ( @failedConditions ){
+    warn "The processing of these exprMappedConditionIds stopped with an error:\n", map { "\t$_\n" } @failedConditions;
+    exit 1;
+}
 print "Done\n"  if ( $debug );
 
 exit 0;
