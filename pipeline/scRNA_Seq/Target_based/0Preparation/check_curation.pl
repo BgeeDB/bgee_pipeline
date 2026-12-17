@@ -9,12 +9,72 @@ use diagnostics;
 
 use Getopt::Long;
 use File::Spec;
+use File::Slurp;
+use File::Temp qw(tempfile);
 use FindBin;
 use lib "$FindBin::Bin/../../.."; # Get lib path for Utils.pm
 use Utils;
 
 $| = 1;
 require("$FindBin::Bin/../../rna_seq_utils.pl");
+
+# The filtered annotation files are written by R, and their header line does not start with "#".
+# Utils::read_spreadsheet only uses the column names of the header line when it starts with "#". Otherwise the columns
+# are named 0, 1, 2... and the checks below find no data. So read a copy of the file whose header line starts with
+# "#", and stop if one of the columns needed by the checks is still not found.
+sub read_annotation_file {
+    my ($file, @requiredColumns) = @_;
+    my @lines = read_file($file);
+    die "Problem! File [$file] is empty\n"  if ( !@lines );
+    $lines[0] = "#$lines[0]"  if ( $lines[0] !~ /^#/ );
+    my ($fh, $tmpFile) = tempfile('check_curation_XXXXXX', DIR => '/tmp', SUFFIX => '.tsv', UNLINK => 1);
+    print $fh @lines;
+    close $fh;
+    my %tsv = %{ Utils::read_spreadsheet($tmpFile, "\t", 'csv', '', 1) };
+    unlink $tmpFile;
+    for my $column ( @requiredColumns ) {
+        die "Problem! Column [$column] not found in the header of the file [$file]\n"  if ( !exists $tsv{$column} );
+    }
+    return \%tsv;
+}
+
+# Return the cell type IDs used in the barcode annotation file of an experiment, for the barcodes of the given
+# libraries. These files can be very large (almost 1GB for SRP467631, where only a compressed copy may exist), so they
+# are read line by line, and not with Utils::read_spreadsheet which would keep all the cells in memory.
+sub read_barcode_cell_types {
+    my ($file, $librariesOfExperiment) = @_;
+    my $in;
+    if ( -e $file ) {
+        open($in, '<', $file)  or die "Problem! Can not open [$file]: $!\n";
+    } elsif ( -e "$file.gz" ) {
+        open($in, '-|', 'gzip', '-dc', "$file.gz")  or die "Problem! Can not open [$file.gz]: $!\n";
+    } else {
+        die "Problem! Barcode annotation file [$file] not found\n";
+    }
+    my $header = <$in>;
+    die "Problem! File [$file] is empty\n"  if ( !defined $header );
+    chomp $header;
+    my @columns = map { s/^"|"$//gr } split(/\t/, $header, -1);
+    my %columnIndex;
+    @columnIndex{@columns} = 0..$#columns;
+    for my $column ( 'library', 'cellTypeId' ) {
+        die "Problem! Column [$column] not found in the header of the file [$file]\n"  if ( !exists $columnIndex{$column} );
+    }
+    my %cellTypeIds;
+    while ( my $line = <$in> ) {
+        chomp $line;
+        my @fields = split(/\t/, $line, -1);
+        my $libraryId  = $fields[$columnIndex{'library'}];
+        my $cellTypeId = $fields[$columnIndex{'cellTypeId'}];
+        next  if ( !defined $libraryId || !defined $cellTypeId );
+        $libraryId  =~ s/^"|"$//g;
+        $cellTypeId =~ s/^"|"$//g;
+        next  if ( !exists $librariesOfExperiment->{$libraryId} );
+        $cellTypeIds{$cellTypeId} = 1;
+    }
+    close $in;
+    return \%cellTypeIds;
+}
 
 # Define arguments & their default value
 my ($bgee_connector)                = ('');
@@ -49,7 +109,7 @@ my $dbh = Utils::connect_bgee_db($bgee_connector);
 #########################
 print "Checking experiments...\n";
 
-my %tsv = %{ Utils::read_spreadsheet("$experiments", "\t", 'csv', '', 1) };
+my %tsv = %{ read_annotation_file($experiments, 'experimentId', 'experimentSource', 'experimentStatus') };
 my %experimentsCount;
 # This check on experiments is partial, and is here only because it perfoms "historical" checks.
 # For more complete checks, see getAllAnnotatedExperiments in rna_seq_utils.pl (below)
@@ -104,7 +164,7 @@ my %extra = map  { my @tmp = split(/\t/, $_, -1); if ( $tmp[2] ne '' && $tmp[0] 
 ######################
 print "Checking libraries annotation...\n";
 
-my %tsv2 = %{ Utils::read_spreadsheet("$libraries", "\t", 'csv', '', 1) };
+my %tsv2 = %{ read_annotation_file($libraries, 'libraryId', 'experimentId', 'platform', 'anatId', 'stageId') };
 # Store all library IDs
 my %libraryIds;
 # Store all experiment IDs
@@ -121,9 +181,8 @@ for my $line ( 0..$#{$tsv2{'libraryId'}} ) {
       || $tsv2{'experimentId'}[$line] !~ /^[\w\-\.]+$/
       || $tsv2{'platform'}[$line]     !~ /^[ \w\-\.]+$/
       || $tsv2{'anatId'}[$line]     !~ /^[\w]+:[\w]+$/
-      || $tsv2{'cellTypeId'}[$line]     !~ /^[\w]+:[\w]+$/
       || $tsv2{'stageId'}[$line]      !~ /^[\w]+:[\w]+$/ ) {
-        warn "Problem! wrong character inserted in line $line \[$tsv2{'libraryId'}[$line]] [$tsv2{'experimentId'}[$line]] [$tsv2{'platform'}[$line]] [$tsv2{'anatId'}[$line]] [$tsv2{'cellTypeId'}[$line]] [$tsv2{'stageId'}[$line]]\n";
+        warn "Problem! wrong character inserted in line $line \[$tsv2{'libraryId'}[$line]] [$tsv2{'experimentId'}[$line]] [$tsv2{'platform'}[$line]] [$tsv2{'anatId'}[$line]] [$tsv2{'stageId'}[$line]]\n";
     }
 
     my $libraryId    = $tsv2{'libraryId'}[$line];
@@ -183,11 +242,16 @@ for my $expId (keys %libraryIds) {
     my $experimentBarcodeFile = "$barcodeDir/scRNASeq_barcode_$expId.tsv";
     print "check barcode file $experimentBarcodeFile for experiment $expId\n";
     my %librariesOfExperiment = map { $_ => 1 } keys %{$libraryIds{$expId}};
-    my %barcodeTsv = %{ Utils::read_spreadsheet("$experimentBarcodeFile", "\t", 'csv', '', 1) };
-    for my $line ( 0..$#{$barcodeTsv{'library'}} ) {
-        my $libraryId = $barcodeTsv{'library'}[$line];
-        next if (! exists $librariesOfExperiment{$libraryId});
-        my $cellTypeId = $barcodeTsv{'cellTypeId'}[$line];
+    for my $barcodeCellTypeIds ( keys %{ read_barcode_cell_types($experimentBarcodeFile, \%librariesOfExperiment) } ) {
+        # same rule as getBarcodeToCellType in target_base_utils.pl: when a barcode is annotated with 2 cell types
+        # separated by a comma, only the second one is inserted in the database. More than 2 stops the pipeline
+        my @cellTypeIds = split(/,\s+/, $barcodeCellTypeIds);
+        next  if ( !@cellTypeIds );
+        if ( scalar @cellTypeIds > 2 ) {
+            warn "Problem! [$barcodeCellTypeIds] used in barcode annotation for experiment $expId, a maximum of 2 cellTypeIds can be present\n";
+            next;
+        }
+        my $cellTypeId = $cellTypeIds[-1];
         $missingCellTypesFromBarcode{$cellTypeId} = 1 if (!exists $organs{$cellTypeId} && ! exists $extra{$cellTypeId});
     }
     for my $cellTypeId (sort keys %missingCellTypesFromBarcode) {
