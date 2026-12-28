@@ -39,8 +39,10 @@ sub read_annotation_file {
 }
 
 # Return the cell type IDs used in the barcode annotation file of an experiment, for the barcodes of the given
-# libraries. These files can be very large (almost 1GB for SRP467631, where only a compressed copy may exist), so they
-# are read line by line, and not with Utils::read_spreadsheet which would keep all the cells in memory.
+# libraries, and, when the file has the free text annotation of the authors (column cell_type), the number of barcodes
+# per library, free text annotation and cell type ID. These files can be very large (almost 1GB for SRP467631, where
+# only a compressed copy may exist), so they are read line by line, and not with Utils::read_spreadsheet which would
+# keep all the cells in memory.
 sub read_barcode_cell_types {
     my ($file, $librariesOfExperiment) = @_;
     my $in;
@@ -60,7 +62,9 @@ sub read_barcode_cell_types {
     for my $column ( 'library', 'cellTypeId' ) {
         die "Problem! Column [$column] not found in the header of the file [$file]\n"  if ( !exists $columnIndex{$column} );
     }
+    my $freeTextIndex = $columnIndex{'cell_type'};
     my %cellTypeIds;
+    my %freeTextToCellTypeIds;
     while ( my $line = <$in> ) {
         chomp $line;
         my @fields = split(/\t/, $line, -1);
@@ -71,9 +75,13 @@ sub read_barcode_cell_types {
         $cellTypeId =~ s/^"|"$//g;
         next  if ( !exists $librariesOfExperiment->{$libraryId} );
         $cellTypeIds{$cellTypeId} = 1;
+        if ( defined $freeTextIndex && defined $fields[$freeTextIndex] ) {
+            my $freeText = $fields[$freeTextIndex] =~ s/^"|"$//gr;
+            $freeTextToCellTypeIds{$libraryId}{$freeText}{$cellTypeId}++;
+        }
     }
     close $in;
-    return \%cellTypeIds;
+    return (\%cellTypeIds, \%freeTextToCellTypeIds);
 }
 
 # Define arguments & their default value
@@ -242,7 +250,8 @@ for my $expId (keys %libraryIds) {
     my $experimentBarcodeFile = "$barcodeDir/scRNASeq_barcode_$expId.tsv";
     print "check barcode file $experimentBarcodeFile for experiment $expId\n";
     my %librariesOfExperiment = map { $_ => 1 } keys %{$libraryIds{$expId}};
-    for my $barcodeCellTypeIds ( keys %{ read_barcode_cell_types($experimentBarcodeFile, \%librariesOfExperiment) } ) {
+    my ($cellTypeIdsOfExperiment, $freeTextToCellTypeIds) = read_barcode_cell_types($experimentBarcodeFile, \%librariesOfExperiment);
+    for my $barcodeCellTypeIds ( keys %$cellTypeIdsOfExperiment ) {
         # same rule as getBarcodeToCellType in target_base_utils.pl: when a barcode is annotated with 2 cell types
         # separated by a comma, only the second one is inserted in the database. More than 2 stops the pipeline
         my @cellTypeIds = split(/,\s+/, $barcodeCellTypeIds);
@@ -256,6 +265,17 @@ for my $expId (keys %libraryIds) {
     }
     for my $cellTypeId (sort keys %missingCellTypesFromBarcode) {
         warn "Warning, [$cellTypeId] cellTypeId  used in barcode annotation for experiment $expId does not exist in the database or in the extra mapping file\n";
+    }
+    # cleaning_barcodes.R creates one cluster per free text annotation of a library, and calls_one_library.R stops for
+    # a cluster with several cellTypeIds. All the barcodes of a library with the same free text annotation must then
+    # have the same cellTypeId. Otherwise the annotation is most probably wrong for the least used cellTypeId
+    for my $libraryId ( sort keys %$freeTextToCellTypeIds ) {
+        for my $freeText ( sort keys %{ $freeTextToCellTypeIds->{$libraryId} } ) {
+            my $barcodeCounts = $freeTextToCellTypeIds->{$libraryId}{$freeText};
+            next  if ( scalar keys %$barcodeCounts < 2 );
+            warn "Problem! free text annotation [$freeText] mapped to several cellTypeIds in library $libraryId of experiment $expId: ",
+                 join(', ', map { "$_ ($barcodeCounts->{$_} barcodes)" } sort { $barcodeCounts->{$b} <=> $barcodeCounts->{$a} } keys %$barcodeCounts), "\n";
+        }
     }
 }
 print "Done checking celltypes in barcode annotation files\n";
